@@ -17,6 +17,7 @@
       rows: [
         ["play helicopter", "Fly a cave.", "helicopter.html"],
         ["play putt", "Three holes.", "putt.html"],
+        ["play racing", "Three laps.", "racing.html"],
         ["play dirtbike", "A short trail.", "dirtbike.html"],
         ["play basketball", "Ten shots.", "basketball.html"]
       ]

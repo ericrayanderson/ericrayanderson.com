@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Summit GT">
+  <title>Summit GT · Eric Anderson</title>
+  <meta name="description" content="Race five sports cars around a mountain circuit in a third-person browser racer.">
+  <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="Summit GT · Eric Anderson">
+  <meta property="og:description" content="Race five sports cars around a mountain circuit in a third-person browser racer.">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+
+<style>
+.race {width:min(960px,96vw,145dvh);margin:auto;padding:1rem 0}
+nav,.controls,.stats {display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+h1 {font-size:1.3rem;margin:0}
+canvas {display:block;width:100%;margin:.8rem 0;border-radius:10px}
+button {font:inherit;color:inherit;background:transparent;border:1px solid;border-radius:7px;padding:.5rem;cursor:pointer}
+.controls button {flex:1;min-height:56px;touch-action:none;user-select:none;-webkit-user-select:none}
+button.active,#start {background:#ffcf55;color:#171c29}
+.stats,p {font-size:.85rem;margin:.7rem 0}
+@media(max-height:500px) and (orientation:landscape){
+.race {width:min(100vw,180dvh);padding:0}
+canvas {margin:0}
+nav,p,.stats {display:none}
+.controls {position:fixed;inset:auto 1% 3%;pointer-events:none}
+.controls button {pointer-events:auto;flex:0 1 15%;background:#101628cc;color:white}
+.controls button:nth-child(2){margin-right:auto}
+}
+</style>
+</head>
+<body>
+<main class="race">
+<nav><a href="games.html">← Games</a><h1>Summit GT</h1><button id="start">Race</button></nav>
+<canvas width="960" height="540" aria-label="Summit GT mountain circuit. Use arrows or WASD to drive. Tap to start or pause."></canvas>
+<div class="controls">
+<button data-key="left" aria-label="Left">◀</button><button data-key="right" aria-label="Right">▶</button>
+<button data-key="brake">Brake</button><button data-key="gas">Gas</button>
+</div>
+<div class="stats"><span id="best">Best race —</span><button id="reset">Restart</button></div>
+<p>Arrows or WASD to drive. Tap the track or press Space to start or pause. Ease off before tight bends and stay off the grass.</p>
+</main>
+<script src="assets/js/racing.js"></script>
+</body></html>
