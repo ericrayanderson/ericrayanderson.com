@@ -25,18 +25,17 @@
   var WHEEL_R = 13;
   var REAR_X = -30;
   var FRONT_X = 48;
-  var MOUNT_Y = 0;
   var REST = 18;
   var SPRING = 280;
   var DAMP = 26;
   var BUMP = 900;
-  var THROTTLE = 1500;
+  var THROTTLE = 1900;
   var BRAKE_FORCE = 1600;
   var MU = 1.8;
   var ROLL = 0.45;
   var MAX_SPEED = 500;
-  var AIR_LEAN = 4.4;
-  var GROUND_LEAN = 2.0;
+  var AIR_LEAN = 13;
+  var GROUND_LEAN = 11;
   var STEP = 1 / 120;
   var LIP = 110;
   var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -340,8 +339,12 @@
   }
 
   function held(name) {
-    if (waitRelease) return false;
+    if (state !== "playing" || waitRelease) return false;
     return !!(keys[name] || touches[name]);
+  }
+
+  function riderLean() {
+    return (held("fwd") ? 1 : 0) - (held("back") ? 1 : 0);
   }
 
   function anyHeld() {
@@ -353,13 +356,7 @@
   }
 
   function wheelContact(lx) {
-    var mount = worldPoint(lx, MOUNT_Y);
-    var downX = Math.sin(bike.angle);
-    var downY = Math.cos(bike.angle);
-    var axle = {
-      x: mount.x + downX * REST,
-      y: mount.y + downY * REST
-    };
+    var axle = worldPoint(lx, REST);
     var g = sample(axle.x);
     var dist = (axle.y - g.y) * g.ny;
     var compression = g.steep ? 0 : WHEEL_R - dist;
@@ -370,13 +367,13 @@
     var axleVy = bike.vy + bike.angVel * rx;
     var vn = axleVx * g.nx + axleVy * g.ny;
     var vt = axleVx * g.tx + axleVy * g.ty;
-    var gNow = nearestGravity(gravityScale);
-    var springK = SPRING * gNow;
-    var dampC = DAMP * Math.sqrt(gNow);
+    var suspensionScale = Math.max(0.5, gravityScale);
+    var springK = SPRING * suspensionScale;
+    var dampC = DAMP * Math.sqrt(suspensionScale);
     var force = 0;
     if (compression > 0) {
       force = compression * springK - vn * dampC;
-      if (compression > 9) force += (compression - 9) * BUMP * gNow;
+      if (compression > 9) force += (compression - 9) * BUMP * suspensionScale;
       if (force < 0) force = 0;
     }
     return {
@@ -386,82 +383,67 @@
       vt: vt,
       axle: axle,
       rx: rx,
-      ry: ry,
-      load: compression * springK
+      ry: ry
     };
   }
 
   function physics(dt) {
     var gas = held("gas") && !held("brake");
     var brake = held("brake") && !held("gas");
-    var lean = (held("fwd") ? 1 : 0) - (held("back") ? 1 : 0);
+    var lean = riderLean();
     var rear = wheelContact(REAR_X);
     var front = wheelContact(FRONT_X);
-    bike.rearC = rear.compression;
-    bike.frontC = front.compression;
 
     if ((rear.compression > 0 && fatalAt(rear.axle.x)) || (front.compression > 0 && fatalAt(front.axle.x))) {
       crash("Missed the landing.");
       return;
     }
 
-    var gNow = nearestGravity(gravityScale);
+    var gNow = gravityScale;
     var fx = 0;
     var fy = GRAVITY * gNow;
     var torque = 0;
-    var grounded = false;
+    var totalLoad = rear.force + front.force;
+    var grounded = totalLoad > 0;
     var contacts = [rear, front];
     var i;
     for (i = 0; i < contacts.length; i++) {
       var c = contacts[i];
       if (c.force <= 0) continue;
-      grounded = true;
       fx += c.g.nx * c.force;
       fy += c.g.ny * c.force;
-      torque += c.rx * (c.g.ny * c.force) - c.ry * (c.g.nx * c.force);
-    }
+      torque += (c.rx * c.g.ny - c.ry * c.g.nx) * c.force;
 
-    if (rear.compression > 0.4 && !rear.g.steep) {
-      var maxT = Math.max(220, MU * rear.compression * SPRING);
-      var drive = -rear.vt * ROLL;
-      if (gas) drive += THROTTLE * (1 - clamp(Math.max(rear.vt, 0) / MAX_SPEED, 0, 1));
-      if (brake && Math.abs(rear.vt) > 4) drive += -Math.sign(rear.vt) * BRAKE_FORCE;
-      if (!gas && !brake && Math.abs(rear.vt) < 18) drive += -rear.vt * 8;
-      drive = clamp(drive, -maxT, maxT);
-      fx += rear.g.tx * drive;
-      fy += rear.g.ty * drive;
-      bike.spin += (rear.vt / WHEEL_R) * dt;
+      // Share braking by wheel load and limit it to the speed left this step.
+      var share = c.force / totalLoad;
+      var drive = -ROLL * c.vt * share;
+      if (gas && c === rear) {
+        drive += THROTTLE * Math.max(1, gNow) * (1 - clamp(c.vt / MAX_SPEED, 0, 1));
+      } else if (brake || (!gas && Math.abs(c.vt) < 18)) {
+        var limit = brake ? BRAKE_FORCE * Math.max(1, gNow) : 150;
+        var speed = bike.vx * c.g.tx + bike.vy * c.g.ty;
+        drive = -clamp(speed / dt, -limit, limit) * share;
+      }
+      // Keep the arcade gravity modes rideable even at 1% weight.
+      var grip = MU * c.force / Math.min(1, gNow);
+      drive = clamp(drive, -grip, grip);
+      fx += c.g.tx * drive;
+      fy += c.g.ty * drive;
+      // Scale weight transfer with gravity so braking stays controllable.
+      torque += (c.rx * c.g.ty - c.ry * c.g.tx) * drive * Math.min(1, gNow);
     }
-    if (front.compression > 0.4 && brake && Math.abs(front.vt) > 4 && !front.g.steep) {
-      var maxFront = Math.max(220, MU * front.compression * SPRING);
-      var frontDrive = clamp(-Math.sign(front.vt) * BRAKE_FORCE * 0.55, -maxFront, maxFront);
-      fx += front.g.tx * frontDrive;
-      fy += front.g.ty * frontDrive;
-    }
+    bike.spin += (grounded ? (rear.vt * rear.force + front.vt * front.force) / totalLoad : bike.vx) * dt / WHEEL_R;
     if (!grounded) {
       fx += -bike.vx * 0.15;
       fy += -bike.vy * 0.02;
     }
 
-    torque += lean * (grounded ? GROUND_LEAN : AIR_LEAN) * INERTIA;
-    if (gas && held("back") && rear.compression > 0.4) torque -= 1.5 * INERTIA;
-    if (brake && held("fwd") && front.compression > 0.4) torque += 1.4 * INERTIA;
-
+    torque += lean * (grounded ? GROUND_LEAN * gNow : AIR_LEAN) * INERTIA;
     bike.vx += fx * dt;
     bike.vy += fy * dt;
-    if (!grounded && gNow < 1) {
-      var under = sample(bike.x);
-      var clear = under.y - bike.y;
-      // A small hop still has ground just underneath. Pull at normal weight until the bike is clear, so a bump does not hang. A real jump leaves this range and keeps the low gravity.
-      if (!under.steep && clear > 0 && clear < 46) bike.vy += GRAVITY * (1 - gNow) * dt;
-    }
     bike.angVel += (torque / INERTIA) * dt;
-    bike.angVel *= Math.exp((grounded ? -5.5 : -0.45) * dt);
-    if (rear.compression > 0.8 && front.compression < 0.3 && lean === 0 && bike.angVel > 0) {
-      bike.angVel *= Math.exp(-12 * dt);
-    }
-    var spinCap = grounded ? 2.6 : 3.8;
-    bike.angVel = clamp(bike.angVel, -spinCap, spinCap);
+    bike.angVel *= Math.exp(-(grounded ? 5 : lean ? 1.6 : 4) * dt);
+    bike.angVel = clamp(bike.angVel, -4, 4);
 
     var tangent = rear.compression > 0 ? rear.g : front.compression > 0 ? front.g : { tx: 1, ty: 0 };
     var along = bike.vx * tangent.tx + bike.vy * tangent.ty;
@@ -480,26 +462,26 @@
 
     var axles = [REAR_X, FRONT_X];
     for (i = 0; i < axles.length; i++) {
-      var mount = worldPoint(axles[i], MOUNT_Y);
-      var downX = Math.sin(bike.angle);
-      var downY = Math.cos(bike.angle);
-      var axle = { x: mount.x + downX * REST, y: mount.y + downY * REST };
+      var axle = worldPoint(axles[i], REST);
       var g = sample(axle.x);
-      if (g.steep) continue;
-      var pen = WHEEL_R - (axle.y - g.y) * g.ny;
+      var pen = g.steep ? 0 : WHEEL_R - (axle.y - g.y) * g.ny;
+      if (i === 0) bike.rearC = pen;
+      else bike.frontC = pen;
       if (pen > 11) {
-        var corr = (pen - 11) * 0.65;
-        bike.x += g.nx * corr;
-        bike.y += g.ny * corr;
-        var vn = bike.vx * g.nx + bike.vy * g.ny;
-        if (vn < 0) {
-          bike.vx -= g.nx * vn;
-          bike.vy -= g.ny * vn;
-        }
+        // At full travel absorb the impact at the wheel, allowing the
+        // chassis to rotate around it on a one-wheel landing.
+        var arm = (axle.x - bike.x) * g.ny - (axle.y - bike.y) * g.nx;
+        var vn = bike.vx * g.nx + bike.vy * g.ny + bike.angVel * arm;
+        var impulse = Math.max(0, -vn) / (1 + arm * arm / INERTIA);
+        bike.vx += g.nx * impulse;
+        bike.vy += g.ny * impulse;
+        bike.angVel += arm * impulse / INERTIA;
+        bike.x += g.nx * (pen - 11);
+        bike.y += g.ny * (pen - 11);
       }
     }
 
-    var head = worldPoint(-2, -30);
+    var head = worldPoint(-4 + lean * 4, -31);
     var hg = sample(head.x);
     var headAbove = (head.y - hg.y) * hg.ny;
     if (!hg.steep && headAbove < 7) {
@@ -517,7 +499,7 @@
     }
     if (bike.x >= level.finish && grounded) finish();
     bike.on = grounded;
-    if (gas && rear.compression > 0.4) spawnDust();
+    if (gas && rear.force > 0) spawnDust();
   }
 
   function formatTime(t) {
@@ -568,12 +550,16 @@
     bike.vy = 0;
     bike.angVel = 0;
     bike.spin = 0;
-    bike.y = g.y - Math.cos(bike.angle) * REST - 8;
+    // Start near static sag to avoid launching off preloaded springs at low gravity.
+    var sag = GRAVITY * gravityScale / (2 * SPRING * Math.max(0.5, gravityScale));
+    bike.y = g.y - Math.cos(bike.angle) * REST - WHEEL_R + sag;
     var n;
     var saved = state;
     state = "settle";
     for (n = 0; n < 180; n++) physics(STEP);
     state = saved;
+    bike.x = level.start;
+    bike.spin = 0;
     bike.vx = 0;
     bike.vy = 0;
     bike.angVel = 0;
@@ -801,15 +787,7 @@
   }
 
   function wheelPoint(lx, compression) {
-    var travel = clamp(compression, 0, 12);
-    var mount = worldPoint(lx, MOUNT_Y);
-    var downX = Math.sin(bike.angle);
-    var downY = Math.cos(bike.angle);
-    var len = Math.max(6, REST - travel);
-    return {
-      x: mount.x + downX * len,
-      y: mount.y + downY * len
-    };
+    return worldPoint(lx, REST - clamp(compression, 0, 12));
   }
 
   function drawWheel(p, palette) {
@@ -837,7 +815,7 @@
   }
 
   function drawBike(palette) {
-    var lean = held("back") ? -1 : held("fwd") ? 1 : 0;
+    var lean = riderLean();
     var rear = wheelPoint(REAR_X, bike.rearC);
     var front = wheelPoint(FRONT_X, bike.frontC);
     drawWheel(rear, palette);
@@ -846,9 +824,9 @@
     var seat = worldPoint(-8, -6);
     var bars = worldPoint(22, -14);
     var peg = worldPoint(2, 4);
-    var hip = worldPoint(-4 - lean * 3, -13);
-    var shoulder = worldPoint(-6 - lean * 5, -24);
-    var head = worldPoint(-4 - lean * 4, -31);
+    var hip = worldPoint(-4 + lean * 3, -13);
+    var shoulder = worldPoint(-6 + lean * 5, -24);
+    var head = worldPoint(-4 + lean * 4, -31);
 
     ctx.strokeStyle = palette.frame;
     ctx.lineCap = "round";
