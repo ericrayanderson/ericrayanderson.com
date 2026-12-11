@@ -27,8 +27,34 @@
     state = state === "running" ? "paused" : "running";
     start.textContent = state === "paused" ? "Resume" : "Pause";
   }
+  const pad = { gas:false, brake:false, turn:0, pause:false };
+  function pollController() {
+    let controller;
+    try {
+      controller = Array.from(navigator.getGamepads?.() || []).find(g => g?.connected);
+    } catch {
+      // Safari may restrict access. Keep touch and keyboard available.
+    }
+    const down = i => !!controller?.buttons[i]?.pressed;
+    const axis = controller?.axes[0] || 0;
+    const stick = Math.sign(axis)*clamp((Math.abs(axis)-.15)/.85,0,1);
+    const turn = Number(down(15))-Number(down(14)) || stick;
+    // Standard mapping uses physical positions. Lite 2 has A on the right.
+    const gas = down(1) || down(7);
+    const brake = down(0) || down(6);
+    const pause = down(9);
+    if (!controller && document.body.classList.contains("using-pad")) {
+      document.body.classList.remove("using-pad");
+      if (state === "running") toggle();
+    } else if (gas || brake || turn || pause) {
+      document.body.classList.add("using-pad");
+    }
+    if (pause && !pad.pause) toggle();
+    else if (gas && !pad.gas) press("gas");
+    Object.assign(pad,{gas,brake,turn,pause});
+  }
   function held(key) {
-    return keys.has(key) || [...pointers.values()].includes(key);
+    return pad[key] || keys.has(key) || [...pointers.values()].includes(key);
   }
   function press(key) {
     if (key === "gas" && state !== "running") toggle();
@@ -76,7 +102,7 @@
     const grass = Math.abs(lateral)>5.4;
     const accel = held("brake") ? -24 : held("gas") ? 13 : -4;
     speed = clamp(speed + (accel - .0036*speed*speed - (grass ? .85*speed : 0))*dt,0,60);
-    const turn = Number(held("right"))-Number(held("left"));
+    const turn = Number(held("right"))-Number(held("left")) || pad.turn;
     steer += (turn-steer)*dt*9;
     lateral += (steer*Math.min(10,speed*.55) - bend(distance)*speed*speed*.34)*dt;
     lateral = clamp(lateral,-7,7);
@@ -256,6 +282,7 @@
   }
   let last=0, pending=0, previousState;
   function frame(now) {
+    pollController();
     pending+=Math.min(.1,(now-last)/1000);
     last=now;
     while(pending>=1/120) {
